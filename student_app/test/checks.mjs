@@ -84,9 +84,10 @@ try {
   assert.deepEqual(await me.json(), { student: { email: "student@school.example.test" }, googleEnabled: true });
   assert.equal((await request("/admin/devices")).status, 401);
   const writeHeader = { "x-schoolpass-request": "1" };
-  const login = password => request("/admin/login", writeHeader, "POST", { password });
+  const login = (password, username = "schoolpass-admin") => request("/admin/login", writeHeader, "POST", { username, password });
   assert.equal((await request("/admin/login", {}, "POST", { password: adminPassword })).status, 403);
   assert.equal((await login("wrong-password")).status, 401);
+  assert.equal((await login(adminPassword, "wrong-id")).status, 401);
   const adminLogin = await login(adminPassword);
   assert.equal(adminLogin.status, 200, await adminLogin.text());
   const adminCookie = adminLogin.headers.getSetCookie()[0];
@@ -186,7 +187,7 @@ try {
   assert.equal((await googleCallback("school", undefined, true)).headers.get("location"), "/admin?login=denied");
   assert.equal((await request("/admin/logout", admin, "POST")).status, 200);
   assert.equal((await request("/admin/devices", admin)).status, 401);
-  for (let i = 0; i < 5; i++) assert.equal((await login("wrong-password")).status, 401);
+  for (let i = 0; i < 4; i++) assert.equal((await login("wrong-password")).status, 401);
   assert.equal((await login(adminPassword)).status, 429);
   async function teacherAdmin(teacher) {
     const result = await googleCallback(teacher, undefined, true);

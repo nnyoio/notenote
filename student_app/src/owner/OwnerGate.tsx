@@ -34,11 +34,11 @@ export function OwnerGate({ title, sample, children }: { title: string; sample?:
   const [options, setOptions] = useState<Options>();
   const [googleError] = useState(() => loginMessages[new URLSearchParams(location.search).get("login") ?? ""]);
   const [logoutError, setLogoutError] = useState("");
-  const tryLive = useCallback(async (password?: string) => {
+  const tryLive = useCallback(async (credentials?: { username: string; password: string }) => {
     setState({ kind: "checking" });
     try {
-      if (password) {
-        await ownerApi("/api/admin/login", { method: "POST", body: JSON.stringify({ password }) });
+      if (credentials) {
+        await ownerApi("/api/admin/login", { method: "POST", body: JSON.stringify(credentials) });
       } else {
         await ownerApi("/api/admin/summary");
       }
@@ -47,7 +47,7 @@ export function OwnerGate({ title, sample, children }: { title: string; sample?:
     } catch (e) {
       try { setOptions(await ownerApi<Options>("/api/admin/auth-options")); } catch { setOptions(undefined); }
       if (isDemo(e)) return setState({ kind: "ask", noServer: true });
-      setState({ kind: "ask", error: !password && e instanceof ApiError && e.status === 401 ? undefined : (e as Error).message });
+      setState({ kind: "ask", error: !credentials && e instanceof ApiError && e.status === 401 ? undefined : (e as Error).message });
     }
   }, []);
 
@@ -79,10 +79,12 @@ export function OwnerGate({ title, sample, children }: { title: string; sample?:
 
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const v = String(new FormData(e.currentTarget).get("token") ?? "");
-    if (!v) return setState({ kind: "ask", error: "비밀번호를 적어 주세요" });
+    const values = new FormData(e.currentTarget);
+    const username = String(values.get("username") ?? "").trim();
+    const password = String(values.get("token") ?? "");
+    if (!username || !password) return setState({ kind: "ask", error: "아이디와 비밀번호를 적어 주세요" });
     e.currentTarget.reset();
-    void tryLive(v);
+    void tryLive({ username, password });
   };
   const err = state.kind === "ask" ? state.error : undefined;
   return (
@@ -98,6 +100,8 @@ export function OwnerGate({ title, sample, children }: { title: string; sample?:
             {options?.googleEnabled &&
               <a href="/api/auth/google?for=admin" className="mt-5 grid h-control place-items-center rounded-control bg-accent px-4 text-on-accent">학교 Google 계정으로 로그인</a>}
             {options?.bootstrapEnabled && <form onSubmit={submit} className="mt-5 grid gap-2" noValidate>
+              <label htmlFor="owner-id" className="text-step--1 font-medium">초기 관리자 아이디</label>
+              <input id="owner-id" name="username" autoComplete="username" maxLength={64} className="px-3" />
               <label htmlFor="owner-token" className="text-step--1 font-medium">초기 관리자 비밀번호</label>
               <input id="owner-token" name="token" type="password" autoComplete="current-password" maxLength={256} className="px-3" aria-invalid={!!err} aria-describedby={err ? "owner-token-err" : undefined} />
               <button className="mt-2 h-control rounded-control bg-accent px-4 font-medium text-on-accent hover:opacity-90">열기</button>

@@ -6,6 +6,7 @@ import { verifyAdminPassword } from "./admin-password";
 import { bad, sha256, type Bindings } from "./lib";
 
 type Env = { Bindings: Bindings };
+const bootstrapUsername = "schoolpass-admin";
 const cookieName = "schoolpass_admin";
 const lifetime = 4 * 3600;
 
@@ -36,8 +37,12 @@ export function mountAdminAuth(app: Hono<Env>) {
     const verifier = c.env.ADMIN_PASSWORD_HASH;
     if (!verifier || await isBootstrapClosed(c.env.DB)) return bad(c, "초기 관리자 로그인을 사용할 수 없어요", 403);
     const body = await c.req.json().catch(() => null);
+    const username = body?.username;
     const password = body?.password;
-    if (typeof password !== "string" || !password || password.length > 256) return bad(c, "관리자 비밀번호를 확인해 주세요");
+    if (typeof username !== "string" || !username || username.length > 64 ||
+      typeof password !== "string" || !password || password.length > 256) {
+      return bad(c, "관리자 아이디와 비밀번호를 확인해 주세요");
+    }
 
     const ipHash = await sha256(c.req.header("cf-connecting-ip") ?? "local");
     const key = "admin-login:" + ipHash;
@@ -47,7 +52,9 @@ export function mountAdminAuth(app: Hono<Env>) {
       window_start = CASE WHEN unixepoch() - window_start >= 60 THEN unixepoch() ELSE window_start END
       RETURNING count`).bind(key).first<{ count: number }>();
     if (!attempt || attempt.count > 8) return bad(c, "잠시 뒤에 다시 시도해 주세요", 429);
-    if (!await verifyAdminPassword(password, verifier)) return bad(c, "관리자 비밀번호를 확인해 주세요", 401);
+    if (username !== bootstrapUsername || !await verifyAdminPassword(password, verifier)) {
+      return bad(c, "관리자 아이디와 비밀번호를 확인해 주세요", 401);
+    }
 
     const token = crypto.randomUUID() + crypto.randomUUID();
     const previous = getCookie(c, cookieName);
