@@ -4,12 +4,13 @@ import { dateTimeKo } from "../lib/format";
 
 type Device = { id: string; name: string };
 type Loan = { id: number; device_id: string; name: string; borrowed_at: string; return_requested_at: string | null; returned_at: string | null };
-type StudentIdentity = { class_name: string; name: string; student_number: number };
+type StudentIdentity = { class_name: string; name: string; student_number: number | null };
 type Receipt = { identity: StudentIdentity; deviceId: string };
 type Loans = { eligible: boolean; identity: StudentIdentity | null; devices: Device[]; loans: Loan[] };
 
 function identityLabel(identity: StudentIdentity) {
-  return `${identity.class_name} ${identity.student_number}번 · ${identity.name}`;
+  const number = identity.student_number === null ? "" : " " + identity.student_number + "번";
+  return identity.class_name + number + " · " + identity.name;
 }
 
 export const studentHeaders = { "x-schoolpass-request": "1" };

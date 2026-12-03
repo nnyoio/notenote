@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { ownerApi } from "./ownerApi";
 
-type Student = { id: number; class_name: string; name: string; email: string | null };
+type Student = { id: number; class_name: string; name: string; email: string | null; student_number: number | null };
 
 export default function ClassRoster() {
   const [students, setStudents] = useState<Student[]>();
@@ -57,7 +57,7 @@ export default function ClassRoster() {
         const email = new FormData(e.currentTarget).get("email");
         void save("/api/admin/roster/" + person.id, "PATCH", { email });
       }}>
-      <div className="grow"><strong>{person.name}</strong><p>{person.class_name} · {person.email ? "계정 연결됨" : "계정 연결 대기"}</p></div>
+      <div className="grow"><strong>{person.name}</strong><p>{person.class_name}{person.student_number !== null && " " + person.student_number + "번"} · {person.email ? "계정 연결됨" : "계정 연결 대기"}</p></div>
       <label className="grid gap-1">학교 이메일<input name="email" type="email" defaultValue={person.email ?? ""} maxLength={254} className="px-3"/></label>
       <button disabled={busy} className="h-control rounded-control border border-line px-3">저장</button>
     </form>)}

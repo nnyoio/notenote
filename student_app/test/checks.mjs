@@ -117,6 +117,7 @@ try {
   const { students: roster } = await (await request("/admin/roster", admin)).json();
   assert.equal(roster.length, 2);
   assert.equal(roster[1].email, null);
+  await db.prepare("INSERT INTO class_roster_number VALUES (?, ?, 11)").bind(roster[0].id, roster[0].class_name).run();
   const link = (id, email) => request("/admin/roster/" + id, admin, "PATCH", { email });
   assert.equal((await link(roster[1].id, "student-a@school.example.test")).status, 409);
   assert.equal((await borrow(students[1], "NB-01")).status, 403);
@@ -127,7 +128,7 @@ try {
   const winner = students[winnerIndex];
   const receipt = await attempts[winnerIndex].json();
   assert.deepEqual(receipt, {
-    identity: { class_name: "1학년 1반", student_number: winnerIndex + 1, name: winnerIndex === 0 ? "학생 A" : "학생 B" },
+    identity: { class_name: "1학년 1반", student_number: winnerIndex === 0 ? 11 : 2, name: winnerIndex === 0 ? "학생 A" : "학생 B" },
     deviceId: "NB-01",
   });
   const current = await (await request("/student/loans", student(winner))).json();

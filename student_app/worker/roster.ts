@@ -14,7 +14,8 @@ function rosterEmail(value: unknown, school: string | undefined) {
 export function mountRoster(app: Hono<Env>, ownerOnly: MiddlewareHandler<Env>) {
   app.get("/admin/roster", ownerOnly, async c => {
     const { results } = await c.env.DB.prepare(
-      "SELECT id, class_name, name, email FROM class_roster ORDER BY class_name, id",
+      `SELECT r.id, r.class_name, r.name, r.email, n.student_number FROM class_roster r
+       LEFT JOIN class_roster_number n ON n.roster_id = r.id AND n.class_name = r.class_name ORDER BY r.class_name, r.id`,
     ).all();
     return c.json({ students: results });
   });

@@ -3,13 +3,19 @@ import type { Hono } from "hono";
 import { student } from "./auth";
 import { bad, clean, type Bindings } from "./lib";
 
-type RosterIdentity = { class_name: string; name: string; student_number: number };
+type RosterIdentity = { class_name: string; name: string; student_number: number | null };
 type BorrowedDevice = { device_id: string };
 
 function rosterIdentity(db: D1Database, email: string) {
-  return db.prepare(`SELECT r.class_name, r.name, (
-    SELECT COUNT(*) FROM class_roster classmate WHERE classmate.class_name = r.class_name AND classmate.id <= r.id
-  ) AS student_number FROM class_roster r WHERE r.email = ?`).bind(email);
+  return db.prepare(`WITH identity AS (
+    SELECT r.id, r.class_name, r.name, (
+      SELECT COUNT(*) FROM class_roster classmate WHERE classmate.class_name = r.class_name AND classmate.id <= r.id
+    ) AS roster_position FROM class_roster r WHERE r.email = ?
+  )
+  SELECT i.class_name, i.name, COALESCE(n.student_number, CASE WHEN NOT EXISTS (
+    SELECT 1 FROM class_roster_number used WHERE used.class_name = i.class_name AND used.student_number = i.roster_position
+  ) THEN i.roster_position END) AS student_number
+  FROM identity i LEFT JOIN class_roster_number n ON n.roster_id = i.id AND n.class_name = i.class_name`).bind(email);
 }
 
 type AdminLoan = {

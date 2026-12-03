@@ -80,3 +80,10 @@ CREATE TABLE IF NOT EXISTS class_roster (
 );
 
 CREATE INDEX IF NOT EXISTS class_roster_order ON class_roster(class_name, id);
+
+CREATE TABLE IF NOT EXISTS class_roster_number (
+  roster_id INTEGER PRIMARY KEY REFERENCES class_roster(id),
+  class_name TEXT NOT NULL,
+  student_number INTEGER NOT NULL CHECK (student_number BETWEEN 1 AND 99),
+  UNIQUE (class_name, student_number)
+);
