@@ -3,6 +3,15 @@ import type { Hono } from "hono";
 import { student } from "./auth";
 import { bad, clean, type Bindings } from "./lib";
 
+type RosterIdentity = { class_name: string; name: string; student_number: number };
+type BorrowedDevice = { device_id: string };
+
+function rosterIdentity(db: D1Database, email: string) {
+  return db.prepare(`SELECT r.class_name, r.name, (
+    SELECT COUNT(*) FROM class_roster classmate WHERE classmate.class_name = r.class_name AND classmate.id <= r.id
+  ) AS student_number FROM class_roster r WHERE r.email = ?`).bind(email);
+}
+
 type AdminLoan = {
   id: number;
   device_id: string;
@@ -17,14 +26,17 @@ export function mountLoans(app: Hono<{ Bindings: Bindings }>) {
   app.get("/student/loans", async c => {
     const account = await student(c);
     if (!account) return bad(c, "학교 계정으로 로그인해 주세요", 401);
-    const [devices, loans] = await c.env.DB.batch([
+    const email = account.email.trim().toLowerCase();
+    const [devices, loans, roster] = await c.env.DB.batch([
       c.env.DB.prepare(`SELECT d.id, d.name FROM device d WHERE d.enabled = 1
-        AND NOT EXISTS (SELECT 1 FROM loan WHERE device_id = d.id AND returned_at IS NULL) ORDER BY d.id`),
-      c.env.DB.prepare(`SELECT l.id, d.name, l.borrowed_at, l.return_requested_at, l.returned_at
+        AND EXISTS (SELECT 1 FROM class_roster WHERE email = ?)
+        AND NOT EXISTS (SELECT 1 FROM loan WHERE device_id = d.id AND returned_at IS NULL) ORDER BY d.id`).bind(email),
+      c.env.DB.prepare(`SELECT l.id, l.device_id, d.name, l.borrowed_at, l.return_requested_at, l.returned_at
         FROM loan l JOIN device d ON d.id = l.device_id WHERE l.student_subject = ?
         ORDER BY l.id DESC LIMIT 50`).bind(account.subject),
+      rosterIdentity(c.env.DB, email),
     ]);
-    return c.json({ devices: devices.results, loans: loans.results });
+    return c.json({ eligible: roster.results.length === 1, identity: roster.results[0] ?? null, devices: devices.results, loans: loans.results });
   });
 
   app.post("/student/loans", async c => {
@@ -34,11 +46,19 @@ export function mountLoans(app: Hono<{ Bindings: Bindings }>) {
     const body = await c.req.json().catch(() => null);
     const id = clean(body?.deviceId, 40);
     if (!id) return bad(c, "노트북을 선택해 주세요");
-    const result = await c.env.DB.prepare(`INSERT OR IGNORE INTO loan (device_id, student_subject, student_email)
-      SELECT id, ?, ? FROM device WHERE id = ? AND enabled = 1`)
-      .bind(account.subject, account.email, id).run();
-    if (!result.meta.changes) return bad(c, "이미 대여 중인 노트북이 있거나 선택한 기기를 대여할 수 없어요", 409);
-    return c.json({ ok: true }, 201);
+    const email = account.email.trim().toLowerCase();
+    const [borrowed, roster] = await c.env.DB.batch<RosterIdentity | BorrowedDevice>([
+      c.env.DB.prepare(`INSERT OR IGNORE INTO loan (device_id, student_subject, student_email)
+        SELECT id, ?, ? FROM device WHERE id = ? AND enabled = 1
+        AND EXISTS (SELECT 1 FROM class_roster WHERE email = ?)
+        RETURNING device_id`).bind(account.subject, account.email, id, email),
+      rosterIdentity(c.env.DB, email),
+    ]);
+    const identity = roster.results[0];
+    if (!identity || !("name" in identity)) return bad(c, "학급 명단에 등록된 학교 계정만 대여할 수 있어요", 403);
+    const loan = borrowed.results[0];
+    if (!loan || !("device_id" in loan)) return bad(c, "이미 대여 중인 노트북이 있거나 선택한 기기를 대여할 수 없어요", 409);
+    return c.json({ identity, deviceId: loan.device_id }, 201);
   });
 
   app.post("/student/loans/:id/return", async c => {

@@ -1,4 +1,6 @@
-$schoolpassPasswordFile = Join-Path $PSScriptRoot '../.dev.admin-password'
+param([switch]$Production)
+$schoolpassFileName = if ($Production) { '../.env.production.admin-password' } else { '../.dev.admin-password' }
+$schoolpassPasswordFile = Join-Path $PSScriptRoot $schoolpassFileName
 if (-not (Test-Path -LiteralPath $schoolpassPasswordFile)) {
   throw 'No Windows-encrypted local administrator password was found.'
 }

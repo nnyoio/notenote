@@ -26,14 +26,16 @@ const runtime = new Miniflare(convertV4MiniflareOptions({
     assert.equal(request.url, "https://oauth2.googleapis.com/token");
     const form = new URLSearchParams(await request.text());
     assert.equal(createHash("sha256").update(form.get("code_verifier")).digest("base64url"), flow.searchParams.get("code_challenge"));
+    const identity = form.get("code");
+    const name = identity.startsWith("teacher") ? identity : "student";
     const claims = {
       iss: "https://accounts.google.com",
       aud: "test-google-client",
       exp: Math.floor(Date.now() / 1000) + 300,
       nonce: flow.searchParams.get("nonce"),
-      hd: form.get("code") === "school" ? "school.example.test" : "other.example.test",
-      sub: "google-student",
-      email: "student@school.example.test",
+      hd: identity === "other" ? "other.example.test" : "school.example.test",
+      sub: "google-" + name,
+      email: name + "@school.example.test",
       email_verified: true,
     };
     const payload = Buffer.from(JSON.stringify(claims)).toString("base64url");
@@ -50,7 +52,7 @@ try {
   for (const subject of students) {
     const hash = createHash("sha256").update(subject).digest("hex");
     await db.prepare("INSERT INTO student_session VALUES (?, ?, ?, unixepoch() + 3600)")
-      .bind(hash, subject, subject + "@example.test").run();
+      .bind(hash, subject, subject + "@school.example.test").run();
   }
   const student = subject => ({ cookie: "schoolpass_session=" + subject, "x-schoolpass-request": "1" });
   const request = (path, headers = {}, method = "GET", body) => runtime.dispatchFetch("http://localhost/api" + path, {
@@ -61,8 +63,8 @@ try {
   });
 
   assert.equal((await request("/health")).status, 200);
-  async function googleCallback(code, replaceState) {
-    const start = await request("/auth/google");
+  async function googleCallback(code, replaceState, adminFlow = false) {
+    const start = await request("/auth/google" + (adminFlow ? "?for=admin" : ""));
     assert.equal(start.status, 302);
     flow = new URL(start.headers.get("location"));
     assert.equal(flow.origin, "https://accounts.google.com");
@@ -100,15 +102,45 @@ try {
   }
 
   const borrow = (subject, deviceId) => request("/student/loans", student(subject), "POST", { deviceId });
+  assert.equal((await borrow(students[0], "NB-01")).status, 403);
+  const unlisted = await (await request("/student/loans", student(students[0]))).json();
+  assert.equal(unlisted.eligible, false);
+  assert.deepEqual(unlisted.devices, []);
+  assert.equal((await request("/admin/roster", student(students[0]))).status, 401);
+  const addRoster = rows => request("/admin/roster", admin, "POST", { className: "1학년 1반", rows });
+  assert.equal((await addRoster([{ name: "외부", email: "other@example.test" }])).status, 400);
+  assert.equal((await addRoster([
+    { name: "학생 A", email: "STUDENT-A@school.example.test" },
+    { name: "학생 B" },
+  ])).status, 201);
+  const { students: roster } = await (await request("/admin/roster", admin)).json();
+  assert.equal(roster.length, 2);
+  assert.equal(roster[1].email, null);
+  const link = (id, email) => request("/admin/roster/" + id, admin, "PATCH", { email });
+  assert.equal((await link(roster[1].id, "student-a@school.example.test")).status, 409);
+  assert.equal((await borrow(students[1], "NB-01")).status, 403);
+  assert.equal((await link(roster[1].id, "student-b@school.example.test")).status, 200);
   const attempts = await Promise.all(students.map(subject => borrow(subject, "NB-01")));
   assert.deepEqual(attempts.map(r => r.status).sort(), [201, 409]);
-  const winner = students[attempts.findIndex(r => r.status === 201)];
+  const winnerIndex = attempts.findIndex(r => r.status === 201);
+  const winner = students[winnerIndex];
+  const receipt = await attempts[winnerIndex].json();
+  assert.deepEqual(receipt, {
+    identity: { class_name: "1학년 1반", student_number: winnerIndex + 1, name: winnerIndex === 0 ? "학생 A" : "학생 B" },
+    deviceId: "NB-01",
+  });
+  const current = await (await request("/student/loans", student(winner))).json();
+  assert.deepEqual(current.identity, receipt.identity);
+  assert.equal(current.loans[0].device_id, receipt.deviceId);
   const other = students.find(subject => subject !== winner);
   assert.equal((await borrow(winner, "NB-02")).status, 409);
   const { rows: [loan] } = await (await request("/admin/loans", admin)).json();
   assert.equal(loan.status, "active");
   assert.deepEqual((await (await request("/student/loans", student(other))).json()).loans, []);
 
+  const winnerRow = roster[students.indexOf(winner)];
+  assert.equal((await link(winnerRow.id, "")).status, 200);
+  assert.equal((await borrow(winner, "NB-02")).status, 403);
   const returnPath = `/student/loans/${loan.id}/return`;
   assert.equal((await request(returnPath, student(other), "POST")).status, 404);
   assert.equal((await request(returnPath, student(winner), "POST")).status, 200);
@@ -146,10 +178,44 @@ try {
   assert.equal(ids.length, count);
   assert.equal(new Set(ids).size, count);
   assert.equal(ids.at(-1), loan.id);
+  const register = (email, headers = admin) => request("/admin/accounts", headers, "POST", { email });
+  assert.equal((await register("outside@example.test")).status, 400);
+  assert.equal((await register("Teacher1@school.example.test")).status, 201);
+  const oldLogin = await login(adminPassword);
+  const outstandingBootstrap = oldLogin.headers.getSetCookie()[0].split(";")[0];
+  assert.equal((await googleCallback("school", undefined, true)).headers.get("location"), "/admin?login=denied");
   assert.equal((await request("/admin/logout", admin, "POST")).status, 200);
   assert.equal((await request("/admin/devices", admin)).status, 401);
-  for (let i = 0; i < 6; i++) assert.equal((await login("wrong-password")).status, 401);
+  for (let i = 0; i < 5; i++) assert.equal((await login("wrong-password")).status, 401);
   assert.equal((await login(adminPassword)).status, 429);
+  async function teacherAdmin(teacher) {
+    const result = await googleCallback(teacher, undefined, true);
+    assert.equal(result.headers.get("location"), "/admin");
+    const cookie = result.headers.getSetCookie().find(value => value.startsWith("schoolpass_google_admin="));
+    assert.match(cookie, /HttpOnly/);
+    assert.match(cookie, /SameSite=Strict/);
+    return { ...writeHeader, cookie: cookie.split(";")[0] };
+  }
+  const teacher = await teacherAdmin("teacher1");
+  assert.equal((await request("/admin/devices", teacher)).status, 200);
+  assert.equal((await request("/student/loans", teacher)).status, 401);
+  const studentTeacher = await googleCallback("teacher1");
+  const studentOnlyCookie = studentTeacher.headers.getSetCookie().find(value => value.startsWith("schoolpass_session=")).split(";")[0];
+  assert.equal((await request("/admin/devices", { cookie: studentOnlyCookie })).status, 401);
+  assert.equal((await request("/admin/devices", { cookie: outstandingBootstrap })).status, 401);
+  assert.equal((await login(adminPassword)).status, 403);
+  assert.equal((await request("/admin/auth-options").then(r => r.json())).bootstrapEnabled, false);
+  const revoke = (name, headers) => request("/admin/accounts/" + encodeURIComponent(name + "@school.example.test"), headers, "DELETE");
+  assert.equal((await revoke("teacher1", teacher)).status, 409);
+  assert.equal((await register("teacher2@school.example.test", teacher)).status, 201);
+  const secondTeacher = await teacherAdmin("teacher2");
+  assert.equal((await revoke("teacher2", teacher)).status, 200);
+  assert.equal((await request("/admin/devices", secondTeacher)).status, 401);
+  assert.equal((await googleCallback("teacher2", undefined, true)).headers.get("location"), "/admin?login=denied");
+  assert.equal((await request("/admin/logout", teacher, "POST")).status, 200);
+  assert.equal((await request("/admin/devices", teacher)).status, 401);
+  console.log("학급 명단 등록, 이메일 연결, 미등록 대여 차단 검사 통과");
+  console.log("개인 관리자 발급, 권한 회수, 초기 로그인 종료 검사 통과");
   console.log("1,000건 이상 대여 기록 조회 검사 통과");
   console.log("권한, 동시 대여, 반납 요청·확인, 기기 상태 변경, 로그아웃 검사 통과");
 } finally {

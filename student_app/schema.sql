@@ -53,3 +53,30 @@ CREATE TABLE IF NOT EXISTS admin_session (
   credential_hash TEXT NOT NULL,
   expires_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS admin_account (
+  email TEXT PRIMARY KEY,
+  google_subject TEXT UNIQUE,
+  activated_at INTEGER,
+  revoked_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS admin_bootstrap_closed (
+  id INTEGER PRIMARY KEY CHECK (id = 1)
+);
+
+CREATE TABLE IF NOT EXISTS admin_google_session (
+  token_hash TEXT PRIMARY KEY,
+  email TEXT NOT NULL REFERENCES admin_account(email),
+  google_subject TEXT NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS admin_google_session_email ON admin_google_session(email);
+
+CREATE TABLE IF NOT EXISTS class_roster (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  class_name TEXT NOT NULL,
+  name TEXT NOT NULL,
+  email TEXT UNIQUE
+);
+
+CREATE INDEX IF NOT EXISTS class_roster_order ON class_roster(class_name, id);

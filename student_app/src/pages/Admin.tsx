@@ -1,8 +1,10 @@
-import { ClipboardList, Laptop } from "lucide-react";
+import { ClipboardList, GraduationCap, Laptop, Users } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import type { Row } from "../lib/data";
 import { dateTimeKo } from "../lib/format";
 import { defineStatuses } from "../lib/status";
+import AdminAccounts from "../owner/AdminAccounts";
+import ClassRoster from "../owner/ClassRoster";
 import { DetailDrawer, Field } from "../owner/DetailDrawer";
 import { OwnerGate, useOwner } from "../owner/OwnerGate";
 import { OwnerShell } from "../owner/OwnerShell";
@@ -52,7 +54,7 @@ async function loadLoans() {
 
 function Dashboard() {
   const { data } = useOwner();
-  const [tab, setTab] = useState(location.search === "?tab=devices" ? "devices" : "loans");
+  const [tab, setTab] = useState(() => new URLSearchParams(location.search).get("tab") ?? "loans");
   const [rows, setRows] = useState<Loan[]>();
   const [devices, setDevices] = useState<Device[]>();
   const [openId, setOpenId] = useState<number>();
@@ -87,17 +89,19 @@ function Dashboard() {
 
   return <OwnerShell title={title} active={tab} onTab={id => {
     setTab(id);
-    history.replaceState(null, "", id === "devices" ? "?tab=devices" : location.pathname);
+    history.replaceState(null, "", id === "loans" ? location.pathname : "?tab=" + id);
   }} tabs={[
     { id: "loans", label: "대여 기록", icon: ClipboardList, badge: rows?.filter(loan => loan.status === "requested").length },
     { id: "devices", label: "기기 관리", icon: Laptop },
+    { id: "accounts", label: "관리자 계정", icon: Users },
+    { id: "roster", label: "학급 명단", icon: GraduationCap },
   ]}>
     <div className="mb-4 flex gap-4">
       <a href="/">학생 화면</a>
       <button disabled={busy} onClick={() => void change()}>새로고침</button>
     </div>
     {error && <p className="mb-3 text-danger" role="alert">{error}</p>}
-    {tab === "loans" ? <RecordList label="대여 기록" rows={rows ?? []} loading={!rows && !error}
+    {tab === "roster" ? <ClassRoster/> : tab === "accounts" ? <AdminAccounts/> : tab !== "devices" ? <RecordList label="대여 기록" rows={rows ?? []} loading={!rows && !error}
       columns={columns} statuses={statuses} statusKey="status" dateKey="borrowed_at"
       searchText={loan => `${loan.name} ${loan.device_id} ${loan.student_email}`}
       onOpen={loan => setOpenId(loan.id)} selectedId={openId} csvName="대여기록.csv"

@@ -1,5 +1,7 @@
-import type { Context, Hono, MiddlewareHandler } from "hono";
+import type { Hono, MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { adminCookieOptions, endGoogleAdminSession, isBootstrapClosed, isGoogleAdmin } from "./admin-accounts";
+import { config } from "./auth";
 import { verifyAdminPassword } from "./admin-password";
 import { bad, sha256, type Bindings } from "./lib";
 
@@ -7,30 +9,32 @@ type Env = { Bindings: Bindings };
 const cookieName = "schoolpass_admin";
 const lifetime = 4 * 3600;
 
-function cookieOptions(c: Context<Env>) {
-  const url = new URL(c.req.url);
-  const local = url.protocol === "http:" && (url.hostname === "localhost" || url.hostname === "127.0.0.1");
-  return { path: "/api/admin", httpOnly: true, secure: !local, sameSite: "Strict" as const };
-}
-
 export const ownerOnly: MiddlewareHandler<Env> = async (c, next) => {
   const session = getCookie(c, cookieName);
   const verifier = c.env.ADMIN_PASSWORD_HASH;
-  if (!session || !verifier) return bad(c, "관리자 로그인이 필요해요", 401);
   if (!["GET", "HEAD"].includes(c.req.method) && c.req.header("x-schoolpass-request") !== "1") {
     return bad(c, "요청을 확인해 주세요", 403);
   }
-  const valid = await c.env.DB.prepare("SELECT 1 FROM admin_session WHERE token_hash = ? AND credential_hash = ? AND expires_at > unixepoch()")
+  if (await isGoogleAdmin(c)) return next();
+  if (!session || !verifier) return bad(c, "관리자 로그인이 필요해요", 401);
+  const valid = await c.env.DB.prepare(`SELECT 1 FROM admin_session
+    WHERE token_hash = ? AND credential_hash = ? AND expires_at > unixepoch()
+    AND NOT EXISTS (SELECT 1 FROM admin_bootstrap_closed WHERE id = 1)`)
     .bind(await sha256(session), await sha256(verifier)).first();
   if (!valid) return bad(c, "관리자 로그인이 필요해요", 401);
   await next();
 };
 
 export function mountAdminAuth(app: Hono<Env>) {
+  app.get("/admin/auth-options", async c => c.json({
+    googleEnabled: Boolean(config(c.env)),
+    bootstrapEnabled: Boolean(c.env.ADMIN_PASSWORD_HASH) && !await isBootstrapClosed(c.env.DB),
+  }));
+
   app.post("/admin/login", async c => {
     if (c.req.header("x-schoolpass-request") !== "1") return bad(c, "요청을 확인해 주세요", 403);
     const verifier = c.env.ADMIN_PASSWORD_HASH;
-    if (!verifier) return bad(c, "관리자 로그인을 아직 설정하지 않았어요", 403);
+    if (!verifier || await isBootstrapClosed(c.env.DB)) return bad(c, "초기 관리자 로그인을 사용할 수 없어요", 403);
     const body = await c.req.json().catch(() => null);
     const password = body?.password;
     if (typeof password !== "string" || !password || password.length > 256) return bad(c, "관리자 비밀번호를 확인해 주세요");
@@ -47,13 +51,16 @@ export function mountAdminAuth(app: Hono<Env>) {
 
     const token = crypto.randomUUID() + crypto.randomUUID();
     const previous = getCookie(c, cookieName);
-    await c.env.DB.batch([
+    const results = await c.env.DB.batch([
       c.env.DB.prepare("DELETE FROM admin_session WHERE expires_at <= unixepoch() OR token_hash = ?")
         .bind(previous ? await sha256(previous) : ""),
-      c.env.DB.prepare("INSERT INTO admin_session (token_hash, credential_hash, expires_at) VALUES (?, ?, unixepoch() + ?)")
+      c.env.DB.prepare(
+        "INSERT INTO admin_session (token_hash, credential_hash, expires_at) SELECT ?, ?, unixepoch() + ? WHERE NOT EXISTS (SELECT 1 FROM admin_bootstrap_closed WHERE id = 1)",
+      )
         .bind(await sha256(token), await sha256(verifier), lifetime),
     ]);
-    setCookie(c, cookieName, token, { ...cookieOptions(c), maxAge: lifetime });
+    if (!results[1].meta.changes) return bad(c, "초기 관리자 로그인을 사용할 수 없어요", 403);
+    setCookie(c, cookieName, token, { ...adminCookieOptions(c), maxAge: lifetime });
     return c.json({ ok: true });
   });
 
@@ -61,7 +68,8 @@ export function mountAdminAuth(app: Hono<Env>) {
     if (c.req.header("x-schoolpass-request") !== "1") return bad(c, "요청을 확인해 주세요", 403);
     const token = getCookie(c, cookieName);
     if (token) await c.env.DB.prepare("DELETE FROM admin_session WHERE token_hash = ?").bind(await sha256(token)).run();
-    deleteCookie(c, cookieName, cookieOptions(c));
+    deleteCookie(c, cookieName, adminCookieOptions(c));
+    await endGoogleAdminSession(c);
     return c.json({ ok: true });
   });
 }

@@ -65,3 +65,5 @@
 .school-app--signed-in .school-main { min-height: 0; }
 .loan-current .primary-button { margin-top: 0; }
 .loan-panel details ul { max-height: 12rem; overflow: auto; }
+
+.loan-receipt { padding: .65rem .85rem; border-radius: .5rem; background: #e7f6ee; color: #17472f; font-weight: 600; }
