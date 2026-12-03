@@ -1,0 +1,9 @@
+node_modules
+dist
+.wrangler
+.baze
+.dev.vars
+.env
+.env.*
+!.env.example
+.dev.admin-password
